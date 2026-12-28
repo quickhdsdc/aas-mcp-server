@@ -9,7 +9,7 @@ authors = [{ name = "Dachuan Shi" }]
 keywords = ["aas", "asset-administration-shell", "basyx", "mcp", "model-context-protocol", "industry-4.0"]
 
 dependencies = [
-    "mcp>=1.2.0",
+    "mcp>=1.2.0,<2",
     "pydantic>=2.0",
     "httpx>=0.27",
     "basyx-python-sdk>=1.0",
