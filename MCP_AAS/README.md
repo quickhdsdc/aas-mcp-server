@@ -82,10 +82,11 @@ All configuration is environment-driven — no hardcoded hosts or ports.
 | Variable | Purpose | Default |
 |----------|---------|---------|
 | `AAS_SERVER_ENDPOINT` | Target BaSyx/AAS server base URL | `http://localhost:8081` |
+| `AAS_ALLOWED_ENDPOINTS` | Extra servers a tool's `endpoint` argument may name (comma-separated); `*` allows any — see [Security](#security) | *(empty)* |
 | `INTERNAL_SERVICE_HOST` | Host used to rewrite delegated-operation endpoints | `127.0.0.1` |
 | `AAS_SSL_VERIFY` | Verify TLS certs on AAS calls (`true`/`false`) | `false` |
 | `MCP_AAS_DATA_DIR` | Root for cache/log dirs | `<cwd>/.mcp_aas` |
-| `MCP_AAS_TEMP_DIR` | Parsed-graph cache | `<DATA_DIR>/temp` |
+| `MCP_AAS_TEMP_DIR` | Parsed-graph cache; `aas_parse` stores File-element downloads in `attachments/<idShort>/` below it | `<DATA_DIR>/temp` |
 | `MCP_AAS_ATTACHMENTS_DIR` | Extracted-entity / attachment cache | `<DATA_DIR>/attachments` |
 | `MCP_AAS_MANIFEST_DIR` | Persisted manifest JSONs | `<DATA_DIR>/manifests` |
 | `MCP_AAS_LOG_DIR` | Logfile directory | `<DATA_DIR>/logs` |
@@ -107,6 +108,25 @@ empty manifest.
 an Azure or OpenAI-compatible LLM profile. Copy `config/config.example.toml` to
 `config/config.toml` and fill in credentials (or point `MCP_AAS_CONFIG_FILE` at
 your own file).
+
+## Security
+
+The model decides tool arguments, and text it reads (AAS descriptions,
+documents, web pages) can steer those decisions. Data returned by the AAS
+server is likewise untrusted. The server therefore:
+
+- accepts an `endpoint` argument only if it matches `AAS_SERVER_ENDPOINT` or an
+  entry of `AAS_ALLOWED_ENDPOINTS` (after normalizing case, trailing `/` and a
+  trailing `/shells` or `/submodels`). Setting `AAS_ALLOWED_ENDPOINTS=*` turns
+  this check off; do that only when everything the model reads is trusted.
+- never uses a server-supplied name (attachment `Content-Disposition` file
+  name, `idShort`) as a path: only the last path component is kept, and every
+  write is checked to stay inside its work directory.
+- reads `aas_populate_inputs` match files only from `MCP_AAS_TEMP_DIR`.
+
+Please report vulnerabilities privately through GitHub's
+[private vulnerability reporting](https://github.com/quickhdsdc/aas-mcp-server/security/advisories/new),
+not in public issues.
 
 ## License
 

@@ -10,6 +10,7 @@ from basyx.aas.model import AssetAdministrationShell, AssetInformation, AssetKin
 from mcp_aas.aas_utils.basyx_client import BasyxApiClient, encode_id, decode_id
 from mcp_aas.aas_utils import aas_loader
 from mcp_aas.resource_manager import TEMP_DIR, DEFAULT_AAS_ENDPOINT
+from mcp_aas.security import EndpointNotAllowedError, resolve_endpoint
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,10 @@ class AASfromSMT(BaseTool):
 
 
     async def execute(self, aas_idShort: str, list_smt_id: list, endpoint: str = None, **kwargs) -> ToolResult:
-        endpoint = endpoint or DEFAULT_AAS_ENDPOINT
+        try:
+            endpoint = resolve_endpoint(endpoint)
+        except EndpointNotAllowedError as exc:
+            return ToolResult(error=str(exc))
 
         try:
             if isinstance(list_smt_id, str):

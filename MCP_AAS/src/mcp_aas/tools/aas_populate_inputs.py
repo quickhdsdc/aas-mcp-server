@@ -8,6 +8,7 @@ from urllib.parse import unquote, urlsplit
 from mcp_aas.tools.base import BaseTool, ToolResult
 from mcp_aas.aas_utils.basyx_client import BasyxApiClient, encode_id, decode_id
 from mcp_aas.resource_manager import TEMP_DIR, DEFAULT_AAS_ENDPOINT
+from mcp_aas.security import EndpointNotAllowedError, resolve_endpoint, safe_join
 
 
 def target_path(candidate, owned):
@@ -32,7 +33,7 @@ class AASPopulateInputs(BaseTool):
     name: str = "aas_populate_inputs"
     description: str = "Apply a reviewed match plan. Supports typed writes/creation and legacy matching files; validates AAS ownership and reports failures."
     parameters: dict = {"type": "object", "properties": {
-        "match_result_path": {"type": "string", "description": "Reviewed aas_match_inputs result JSON path."},
+        "match_result_path": {"type": "string", "description": "Reviewed aas_match_inputs result JSON path (must be inside the MCP server's temp directory)."},
         "aas_idShort": {"type": "string", "description": "Target AAS idShort."},
         "endpoint": {"type": "string", "description": "BaSyx endpoint."},
         "dry_run": {"type": "boolean", "default": False, "description": "Validate and preview without changing BaSyx."},
@@ -44,12 +45,18 @@ class AASPopulateInputs(BaseTool):
             Candidate, safe_id_short, element_for_create, value_for_write, CONTAINER_TYPES)
         from mcp_aas.semantic.runtime import cache_file
         from mcp_aas.aas_utils import aas_loader
-        endpoint = endpoint or DEFAULT_AAS_ENDPOINT
+        try:
+            endpoint = resolve_endpoint(endpoint)
+        except EndpointNotAllowedError as exc:
+            return ToolResult(error=str(exc))
         applied, created, skipped, failures = [], [], [], []
         client = BasyxApiClient(endpoint, headers={"accept": "application/json", "Content-Type": "application/json"})
         try:
             cache_file(aas_idShort, ".json")
-            items = json.loads(Path(match_result_path).read_text(encoding="utf-8"))
+            # Only aas_match_inputs results (written to TEMP_DIR) may be read;
+            # the path is a model-supplied argument.
+            match_result_file = safe_join(TEMP_DIR, match_result_path)
+            items = json.loads(match_result_file.read_text(encoding="utf-8"))
             if not isinstance(items, list):
                 raise ValueError("Matching file must contain a list of decisions")
             shells = await client.get_shells()
@@ -141,7 +148,7 @@ class AASPopulateInputs(BaseTool):
                     await __import__('asyncio').to_thread(aas_loader.aas_json_parser, snapshot)
                 except Exception as exc:
                     summary["refresh_error"] = str(exc)
-            summary_path = Path(TEMP_DIR) / (Path(match_result_path).stem + "_populating_summary.json")
+            summary_path = safe_join(TEMP_DIR, match_result_file.stem + "_populating_summary.json")
             summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
             message = f"{'Preview' if dry_run else 'Population'}: {len(applied)} applied, {len(created)} created, {len(skipped)} skipped, {len(failures)} failed. Details: {summary_path}"
             return ToolResult(output=message, error="Some population decisions failed; inspect the summary" if failures else None)

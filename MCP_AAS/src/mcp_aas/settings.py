@@ -1,12 +1,21 @@
 
 import os
+import re
 
 # ---------------------------------------------------------------------------
 # AAS server target
 # ---------------------------------------------------------------------------
 # Base URL of the BaSyx (or other AAS-API-compliant) repository the tools talk
-# to. Callers may also override per-call via a tool's ``endpoint`` argument.
+# to. A tool's ``endpoint`` argument may only name this server or one listed in
+# AAS_ALLOWED_ENDPOINTS (see mcp_aas.security.resolve_endpoint).
 DEFAULT_AAS_ENDPOINT = os.getenv("AAS_SERVER_ENDPOINT", "http://localhost:8081")
+
+# Extra AAS servers a tool call may target, comma- or whitespace-separated.
+# "*" allows any http(s) URL; only use it when every text the model reads is
+# trusted, because the model can then be talked into contacting any host.
+ALLOWED_AAS_ENDPOINTS = tuple(
+    e for e in re.split(r"[,\s]+", os.getenv("AAS_ALLOWED_ENDPOINTS", "")) if e
+)
 
 # Host used when rewriting delegated-operation endpoints (aas_operation_delegation).
 DEFAULT_INTERNAL_HOST = os.getenv("INTERNAL_SERVICE_HOST", "127.0.0.1")

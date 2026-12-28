@@ -10,13 +10,17 @@ from urllib.parse import quote
 
 from mcp_aas.config import config
 from mcp_aas.resource_manager import TEMP_DIR
+from mcp_aas.security import UnsafePathError, safe_filename, safe_join
 from .index import Index, walk, enrich, concept_map
 
 
 def cache_file(label: str, suffix: str) -> Path:
-    if not label or label in (".", "..") or any(c in label for c in '/\\\x00'):
-        raise ValueError("Use an AAS idShort, not a path, for the cache label")
-    return Path(TEMP_DIR) / (label + suffix)
+    try:
+        if safe_filename(label) != label:
+            raise UnsafePathError(label)
+        return safe_join(TEMP_DIR, label + suffix)
+    except UnsafePathError:
+        raise ValueError("Use an AAS idShort, not a path, for the cache label") from None
 
 
 def profile(embedding=False):

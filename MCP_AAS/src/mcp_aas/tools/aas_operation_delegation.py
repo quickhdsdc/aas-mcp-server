@@ -5,6 +5,7 @@ from typing import Dict, Any, List, Optional
 from urllib.parse import urlsplit, urlunsplit
 from mcp_aas.tools.base import BaseTool, ToolResult
 from mcp_aas.resource_manager import DEFAULT_AAS_ENDPOINT, DEFAULT_INTERNAL_HOST
+from mcp_aas.security import EndpointNotAllowedError, resolve_endpoint
 
 
 LOCAL_MOCK_SERVICE_HOSTS = {
@@ -141,7 +142,10 @@ class AASOperationDelegation(BaseTool):
         inputArguments: Dict[str, Any] = None,
         **kwargs
     ) -> ToolResult:
-        endpoint = endpoint or DEFAULT_AAS_ENDPOINT
+        try:
+            endpoint = resolve_endpoint(endpoint)
+        except EndpointNotAllowedError as exc:
+            return ToolResult(error=str(exc))
 
         # Guard: sme_path must be a plain dotted element path, never a function
         # call. Agents sometimes write "Op(arg=value)" directly into sme_path

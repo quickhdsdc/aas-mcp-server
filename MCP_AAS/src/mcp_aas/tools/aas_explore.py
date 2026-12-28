@@ -1,6 +1,7 @@
 from mcp_aas.tools.base import BaseTool, ToolResult
 from mcp_aas.aas_utils.basyx_client import BasyxApiClient
 from mcp_aas.resource_manager import DEFAULT_AAS_ENDPOINT
+from mcp_aas.security import EndpointNotAllowedError, resolve_endpoint
 import base64
 import json
 
@@ -30,7 +31,10 @@ class AASExplore(BaseTool):
     }
 
     async def execute(self, endpoint: str = None, asset_kind: str = "Instance", **kwargs) -> ToolResult:
-        endpoint = endpoint or DEFAULT_AAS_ENDPOINT
+        try:
+            endpoint = resolve_endpoint(endpoint)
+        except EndpointNotAllowedError as exc:
+            return ToolResult(error=str(exc))
         try:
             client = BasyxApiClient(endpoint)
             shells = await client.get_shells()

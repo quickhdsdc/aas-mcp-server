@@ -4,6 +4,7 @@ import os
 import json
 from typing import Optional
 from mcp_aas.resource_manager import DEFAULT_AAS_ENDPOINT
+from mcp_aas.security import EndpointNotAllowedError, resolve_endpoint
 
 
 class AASWriteProperty(BaseTool):
@@ -55,7 +56,10 @@ class AASWriteProperty(BaseTool):
     async def execute(self, prop_idShort: Optional[str] = None, value=None,
                       aas_idShort: str = "", endpoint: Optional[str] = None,
                       updates: Optional[list] = None, **kwargs) -> ToolResult:
-        endpoint = endpoint or DEFAULT_AAS_ENDPOINT
+        try:
+            endpoint = resolve_endpoint(endpoint)
+        except EndpointNotAllowedError as exc:
+            return ToolResult(error=str(exc))
         try:
             import networkx as nx
             import json

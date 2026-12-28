@@ -8,6 +8,7 @@ import httpx
 
 from mcp_aas.tools.base import BaseTool, ToolResult
 from mcp_aas.resource_manager import TEMP_DIR, ATTACHMENTS_DIR, DEFAULT_AAS_ENDPOINT
+from mcp_aas.security import EndpointNotAllowedError, resolve_endpoint, safe_filename, safe_join
 
 
 async def resolve_label(value, endpoint):
@@ -43,20 +44,23 @@ class AASMatchInputs(BaseTool):
                       theta_low=0.5, top_k=5, no_arbitration=False, create_in=None, **kwargs):
         from mcp_aas.semantic import match as algorithm
         from mcp_aas.semantic.runtime import load_index, embed, ask, cache_file
-        endpoint = endpoint or DEFAULT_AAS_ENDPOINT
+        try:
+            endpoint = resolve_endpoint(endpoint)
+        except EndpointNotAllowedError as exc:
+            return ToolResult(error=str(exc))
         try:
             if not 0 <= theta_low <= theta_high <= 1 or not 1 <= top_k <= 100:
                 raise ValueError("Require 0 <= theta_low <= theta_high <= 1 and 1 <= top_k <= 100")
             label = await resolve_label(aas_idShort, endpoint)
             cache_file(label, ".json")
-            base = Path(input_file_name.replace("\\", "/")).stem
+            base = Path(safe_filename(input_file_name)).stem
             if base.endswith("_edit"):
                 base = base[:-5]
             if base in ("", ".", ".."):
                 raise ValueError("Input filename must identify a JSON entities file")
-            source = Path(ATTACHMENTS_DIR) / (base + "_edit.json")
+            source = safe_join(ATTACHMENTS_DIR, base + "_edit.json")
             if not source.exists():
-                source = Path(ATTACHMENTS_DIR) / (base + ".json")
+                source = safe_join(ATTACHMENTS_DIR, base + ".json")
             entities = algorithm.load_entities(json.loads(source.read_bytes()))
             index, paths, snapshot_digest = await load_index(label)
             if not index.nodes:
@@ -97,7 +101,7 @@ class AASMatchInputs(BaseTool):
                         "thresholds": {"high": theta_high, "low": theta_low}}
 
             decisions = await asyncio.gather(*(one(e, v) for e, v in zip(entities, vectors)))
-            output = Path(TEMP_DIR) / f"{base}_{label}_matching_result.json"
+            output = safe_join(TEMP_DIR, f"{base}_{label}_matching_result.json")
             output.write_text(json.dumps(decisions, ensure_ascii=False, indent=2), encoding="utf-8")
             counts = {action: sum(d["decision"]["action"] == action for d in decisions) for action in ("write", "create", "skip")}
             return ToolResult(output=f"Matching results saved at {output}. {counts}. Review decisions and warnings before population.")

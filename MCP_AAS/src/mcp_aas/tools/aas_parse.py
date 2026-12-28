@@ -2,18 +2,51 @@ from mcp_aas.tools.base import BaseTool, ToolResult
 from mcp_aas.aas_utils import aas_loader
 from mcp_aas.aas_utils.basyx_client import BasyxApiClient
 from mcp_aas.resource_manager import TEMP_DIR, DEFAULT_AAS_ENDPOINT
+from mcp_aas.security import (
+    EndpointNotAllowedError,
+    UnsafePathError,
+    resolve_endpoint,
+    safe_filename,
+    safe_join,
+)
 from mcp_aas.logger import logger
 import httpx
 import os
-import re
 import asyncio
 import base64
 import binascii
 import urllib.parse
+from email.message import Message
 from typing import Optional
 
 
-async def download_aas_attachment(endpoint: str, api_path: str, idShort: str, save_dir: str = TEMP_DIR):
+# Downloaded File-element contents live in TEMP_DIR/attachments/<AAS idShort>/,
+# away from the cached *_graph.json / *.json / *.aasx files in TEMP_DIR itself.
+ATTACHMENT_SUBDIR = "attachments"
+
+
+def attachment_filename(content_disposition: str, idShort: str) -> str:
+    """Pick a local file name for an attachment.
+
+    The name offered by the server is untrusted: only its last path component
+    is kept (see :func:`safe_filename`). Falls back to the element idShort,
+    then to a fixed name, if the server offers nothing usable.
+    """
+    msg = Message()
+    msg["content-disposition"] = content_disposition or ""
+    offered = msg.get_filename() or ""
+    # BaSyx names attachments "<idShort>-<original name>"; keep the original.
+    if idShort and f"{idShort}-" in offered:
+        offered = offered.split(f"{idShort}-", maxsplit=1)[1]
+    for candidate in (offered, idShort, "attachment"):
+        try:
+            return safe_filename(candidate)
+        except UnsafePathError:
+            continue
+    return "attachment"
+
+
+async def download_aas_attachment(endpoint: str, api_path: str, idShort: str, save_dir: str) -> str:
     url = f"{endpoint.rstrip('/')}/{api_path.lstrip('/')}/attachment"
 
     async with httpx.AsyncClient() as client:
@@ -22,26 +55,14 @@ async def download_aas_attachment(endpoint: str, api_path: str, idShort: str, sa
         if response.status_code != 200:
             raise RuntimeError(f"Failed to download file: {response.status_code} - {response.text}")
 
-        # Extract filename from Content-Disposition header
-        content_disp = response.headers.get("content-disposition", "")
-        match = re.search(r'filename="?([^"]+)"?', content_disp)
-        full_filename = match.group(1) if match else "downloaded_file"
-        # Split on the known idShort and get the part after it
-        if idShort in full_filename:
-            parts = full_filename.split(f"{idShort}-", maxsplit=1)
-            filename = parts[1] if len(parts) == 2 else full_filename
-        else:
-            filename = full_filename  # fallback if idShort not in name
-
-        # Ensure target directory exists
+        filename = attachment_filename(response.headers.get("content-disposition", ""), idShort)
         os.makedirs(save_dir, exist_ok=True)
-        file_path = os.path.join(save_dir, filename)
+        file_path = safe_join(save_dir, filename)
 
-        # Write file content to disk
         with open(file_path, "wb") as f:
             f.write(response.content)
 
-        return file_path
+        return str(file_path)
 
 
 class AASParse(BaseTool):
@@ -65,10 +86,6 @@ class AASParse(BaseTool):
         },
         "required": ["aas_id"],
     }
-
-    @staticmethod
-    def _normalize_endpoint(endpoint: str) -> str:
-        return re.sub(r"/(?:shells|submodels)/?$", "", (endpoint or "").strip())
 
     async def _normalize_aas_id(self, endpoint: str, aas_id_raw: str) -> tuple[Optional[str], str]:
         candidate = (aas_id_raw or "").strip()
@@ -132,7 +149,10 @@ class AASParse(BaseTool):
         return candidate, "unable to normalize via shell path/idShort; using aas_id as provided"
 
     async def execute(self, aas_id: str, endpoint: Optional[str] = None) -> ToolResult:
-        endpoint = self._normalize_endpoint(endpoint or DEFAULT_AAS_ENDPOINT)
+        try:
+            endpoint = resolve_endpoint(endpoint)
+        except EndpointNotAllowedError as exc:
+            return ToolResult(error=str(exc))
         diag = []  # running diagnostic log surfaced in error messages
         diag.append(f"Step 0: endpoint='{endpoint}', aas_id_input='{aas_id}'")
         logger.info(f"[aas_parse] Step 0: endpoint='{endpoint}', aas_id_input='{aas_id}'")
@@ -319,6 +339,10 @@ class AASParse(BaseTool):
         if file_nodes:
             downloaded: list[tuple[str, str]] = []
             failures: list[tuple[str, str]] = []
+            # graph_path is TEMP_DIR/<AAS idShort>_graph.json; the idShort part
+            # was already validated by aas_loader when the file was written.
+            aas_label = os.path.basename(graph_path)[: -len("_graph.json")]
+            attachment_dir = safe_join(TEMP_DIR, ATTACHMENT_SUBDIR, aas_label)
 
             for node_id, node_data in file_nodes:
                 api_path = node_data.get("API_path")
@@ -330,6 +354,7 @@ class AASParse(BaseTool):
                         endpoint=endpoint,
                         idShort=id_short,
                         api_path=api_path,
+                        save_dir=attachment_dir,
                     )
                     downloaded.append((id_short or api_path, str(local_path)))
                 except Exception as e:

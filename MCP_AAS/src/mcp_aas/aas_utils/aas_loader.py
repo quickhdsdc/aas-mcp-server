@@ -1,6 +1,7 @@
 import base64
 import urllib.parse
 from mcp_aas.aas_utils.basyx_client import BasyxApiClient
+from mcp_aas.security import UnsafePathError, safe_filename, safe_join
 import os
 from pyecma376_2 import ZipPackageReader
 from basyx.aas import model
@@ -53,20 +54,28 @@ def encode_id(id_str: str) -> str:
     return urllib.parse.quote(b64_raw, safe='')
 
 
+async def _cache_path(client, aas_id, base_dir, suffix):
+    """Local cache file for an AAS, named <idShort><suffix> inside base_dir.
+
+    The idShort comes from the AAS server and is untrusted, so it must be a
+    plain file name; anything path-like is refused rather than rewritten,
+    because the read-side tools look the file up by the same idShort.
+    """
+    shell_metadata = await client.get(f"/shells/{encode_id(aas_id)}")
+    id_short = shell_metadata.get("idShort")
+    if not id_short:
+        # idShort is optional on Identifiables; derive a tame name from the id.
+        id_short = re.sub(r"[^A-Za-z0-9_.-]", "_", aas_id.rstrip("/").split("/")[-1]) or "aas"
+    if safe_filename(id_short) != id_short:
+        raise UnsafePathError(f"AAS idShort is not usable as a file name: {id_short!r}")
+    os.makedirs(base_dir, exist_ok=True)
+    return str(safe_join(base_dir, id_short + suffix))
+
+
 async def get_aasx(endpoint, aas_id, base_dir):
 
     client = BasyxApiClient(endpoint)
-    b64_aas_id = encode_id(aas_id)
-    
-    # Fetch the AAS metadata to get idShort
-    shell_metadata = await client.get(f"/shells/{b64_aas_id}")
-    id_short = shell_metadata.get("idShort")
-    if not id_short:
-        id_short = aas_id.split("/")[-1]
-
-    os.makedirs(base_dir, exist_ok=True)
-    filename = id_short + ".aasx"
-    filepath = os.path.join(base_dir, filename)
+    filepath = await _cache_path(client, aas_id, base_dir, ".aasx")
 
     # Download package by AAS id only. Passing submodelIds can trigger BaSyx 500 on some setups.
     result = await client.download_aas_package(aas_id, [], filepath)
@@ -82,17 +91,7 @@ async def get_aasx(endpoint, aas_id, base_dir):
 async def get_json(endpoint, aas_id, base_dir):
 
     client = BasyxApiClient(endpoint)
-    b64_aas_id = encode_id(aas_id)
-    
-    # Fetch the AAS metadata to get idShort
-    shell_metadata = await client.get(f"/shells/{b64_aas_id}")
-    id_short = shell_metadata.get("idShort")
-    if not id_short:
-        id_short = aas_id.split("/")[-1]
-
-    os.makedirs(base_dir, exist_ok=True)
-    filename = id_short + ".json"
-    filepath = os.path.join(base_dir, filename)
+    filepath = await _cache_path(client, aas_id, base_dir, ".json")
 
     # Download JSON by AAS id only. Passing submodelIds can trigger BaSyx 500 on some setups.
     result = await client.download_aas_json(aas_id, [], filepath)

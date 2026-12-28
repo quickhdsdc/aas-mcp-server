@@ -3,6 +3,7 @@ from mcp_aas.aas_utils.basyx_client import BasyxApiClient
 import os
 from typing import Optional
 from mcp_aas.resource_manager import DEFAULT_AAS_ENDPOINT
+from mcp_aas.security import EndpointNotAllowedError, resolve_endpoint
 
 
 class AASReadProperty(BaseTool):
@@ -32,7 +33,10 @@ class AASReadProperty(BaseTool):
     }
 
     async def execute(self, prop_idShort: str, aas_idShort: str, endpoint: Optional[str] = None, **kwargs) -> ToolResult:
-        endpoint = endpoint or DEFAULT_AAS_ENDPOINT
+        try:
+            endpoint = resolve_endpoint(endpoint)
+        except EndpointNotAllowedError as exc:
+            return ToolResult(error=str(exc))
         try:
             import networkx as nx
             import json
